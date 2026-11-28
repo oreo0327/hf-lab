@@ -1,0 +1,97 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HF Lab｜EMG 與 YOLO 合併</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.6 system-ui,sans-serif;margin:0;background:#eef3f5;color:#172e3d}main{max-width:820px;margin:auto;padding:18px}header{background:#143447;color:#fff;padding:22px;border-radius:14px}h1{font-size:25px;margin:0}h2{font-size:19px;margin:0 0 12px}section{background:white;margin:14px 0;padding:19px;border:1px solid #d3dfe4;border-radius:12px}label{display:block;font-weight:600;margin:12px 0 5px}input:not([type=checkbox]),select,button{font:inherit;border-radius:8px;border:1px solid #a8bac4;padding:10px;max-width:100%}input:not([type=checkbox]),select{width:100%}button{background:#006b73;color:white;border:none;cursor:pointer;margin:8px 6px 0 0}button:disabled{opacity:.45;cursor:default}.note{background:#e8f4f2;border-left:4px solid #087b74;padding:10px 14px}.warn{background:#fff1d7;border-left:4px solid #b57513;padding:10px 14px}.error{color:#a32025}.small{font-size:14px;color:#536570}table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:8px;text-align:left;border-bottom:1px solid #dce4e7}th{background:#edf4f7}pre{white-space:pre-wrap;word-break:break-all}details{margin:14px 0}.scroll{overflow-x:auto}a{color:#096772}label.check{display:flex;gap:9px;align-items:flex-start;font-weight:400}input[type=checkbox]{margin-top:7px}
+</style><main><header><div>HUMAN FACTORS LAB · 資料整合工具</div><h1>EMG 與 YOLO 自動比對</h1><p>讀取 FlexVolt TXT 與手機網頁匯出的 CSV，原始檔不會修改，資料只在本機瀏覽器處理。</p><a style="color:#bbf4ef" href="index.html">返回手機姿勢量測網頁（整合部署時）</a></header>
+<section><h2>01　選擇 FlexVolt 原始檔</h2><label for="emg">FlexVolt 匯出 TXT</label><input id="emg" type="file" accept=".txt,.csv"><button id="inspect">檢查 EMG 檔案</button><div id="audit" aria-live="polite"></div><p class="small">只支援本次實際提供的格式（JSON 設定＋五欄 CSV、1000 Hz）。時間戳記重複的所有樣本均排除，不插值，不修改原始訊號。</p></section>
+<section><h2>02　選擇同一試次的 YOLO 資料</h2><p>從手機下載的 ZIP 解壓縮後，選擇同一拍攝方向、同一試次的兩個 CSV。建議先以側面資料為正式作業起訖基準；正面可另行分析。</p><label for="frames">frames.csv（逐影格資料）</label><input id="frames" type="file" accept=".csv"><label for="summary">summary.csv（取放起訖與摘要）</label><input id="summary" type="file" accept=".csv"><label class="check"><input type="checkbox" id="same">我確認 EMG 與 YOLO 來自同一受測者、條件、試次及重測次數。</label><p class="small">舊版 EMG 檔名僅包含 P 與 C，無法單靠檔名確認試次。程式會檢查可辨識的 P/C 及 YOLO 的 run_id，但仍需上述確認。</p></section>
+<section><h2>03　選擇時間同步方式</h2><p class="warn">有 Unix 毫秒時間不代表跨裝置已同步。請確認電腦、手機時鐘和傳輸延遲；若無同步驗證，結果只能作為預覽。</p><label for="mode">同步方式</label><select id="mode"><option value="direct">直接依 Unix 時間比對（預覽）</option><option value="offset">使用已確認的固定時間偏移</option><option value="anchors">使用兩組經確認的同步時間錨點</option></select>
+<div id="offbox" hidden><label for="offset">EMG 時間 − YOLO 時間（毫秒）</label><input id="offset" type="number" step="any" value="0"><p class="small">例如 EMG 同一事件比 YOLO 晚 150 ms，輸入 +150。</p></div>
+<div id="anchorbox" hidden><p>輸入兩個共同事件在兩套資料中的 Unix 毫秒時間。不得把人工按鈕時間直接視為肌電峰值；確認對應事件及其延遲。</p><label>開始同步：YOLO 時間</label><input id="y1" type="number"><label>開始同步：EMG 時間</label><input id="e1" type="number"><label>結束同步：YOLO 時間</label><input id="y2" type="number"><label>結束同步：EMG 時間</label><input id="e2" type="number"></div>
+<label class="check"><input id="confirmed" type="checkbox">已用同次錄製的同步事件確認兩設備時間對齊，並確認誤差可接受（由操作者判定，非系統認證）。</label>
+<label for="ch">電極通道對應（僅顯示提醒）</label><select id="ch"><option>未確認，保留 CH1 / CH2</option><option>CH1＝前三角肌；CH2＝上斜方肌</option><option>CH1＝上斜方肌；CH2＝前三角肌</option></select><p class="small">CSV 保留原通道欄名，避免程式猜測肌群；另附設定資訊。Processed 含 RMS 與 Offset，未計算 %MVC。</p><button id="run">執行比對與品質檢查</button><div id="status" role="status"></div></section>
+<section><h2>04　查看結果與下載</h2><div id="result">尚未比對。</div><button id="saveS" disabled>下載取放摘要 CSV</button><button id="saveF" disabled>下載逐影格合併 CSV</button><button id="saveM" disabled>下載同步與品質紀錄 JSON</button><p class="small">建議存入原本的 P / 高度角度 / 試次 / 正側面資料夾。逐影格取時間中心前後各 16.5 ms 的 Processed 平均；覆蓋率不足 95% 時不輸出平均。取放摘要使用完整有效時間區段的原始樣本，不是逐影格平均的再平均。95% 是初始品質門檻，需前測確認。</p></section>
+</main><script>
+(function(g){
+"use strict";
+function csv(text){
+ let rows=[],row=[],field='',quoted=false;
+ for(let i=0;i<text.length;i++){let c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';i++;}else if(c==='"')quoted=false;else field+=c;}else if(c==='"'&&!field)quoted=true;else if(c===','){row.push(field);field='';}else if(c==='\n'){row.push(field.replace(/\r$/,''));if(row.some(x=>x!==''))rows.push(row);row=[];field='';}else field+=c;}
+ if(quoted)throw Error('CSV 引號未結束');if(field||row.length){row.push(field.replace(/\r$/,''));rows.push(row);}
+ let head=rows.shift();if(!head)throw Error('空白 CSV');head=head.map(x=>x.trim().replace(/^\uFEFF/,''));
+ if(new Set(head).size!==head.length)throw Error('重複欄名');return {head,rows:rows.map((r,i)=>{if(r.length!==head.length)throw Error('CSV 欄數不符，第 '+(i+2)+' 行');return Object.fromEntries(head.map((h,j)=>[h,r[j]]));})};
+}
+function num(v){return v==null||String(v).trim()===''||!Number.isFinite(Number(v))?null:Number(v);}
+function need(o,cols){for(const c of cols)if(!o.head.includes(c))throw Error('缺少欄位：'+c);}
+function emg(txt){
+ txt=txt.replace(/^\uFEFF/,'');let i=txt.indexOf('\n');if(i<0)throw Error('缺少 FlexVolt JSON 設定');let meta=JSON.parse(txt.slice(0,i)),o=csv(txt.slice(i+1));
+ let cols=['Time (ms)','Chan 1 Raw','Chan 2 Raw','Chan 1Processed','Chan 2Processed'];need(o,cols);
+ if(meta.hardwareSettings?.frequency!==1000)throw Error('此版僅支援 1000 Hz FlexVolt 檔案');
+ let rows=o.rows.map((r,i)=>{let a=cols.map(c=>num(r[c]));if(!Number.isSafeInteger(a[0])||a[0]<1e12||a[0]>1e13||a.slice(1).some(x=>x===null))throw Error('無效 EMG 資料列 '+(i+3));return a;});
+ if(!rows.length)throw Error('沒有 EMG 數據');
+ let gaps=0,reverse=0,zero=0,maxgap=0;let counts=new Map();
+ rows.forEach((a,i)=>{counts.set(a[0],(counts.get(a[0])||0)+1);if(i){let dt=a[0]-rows[i-1][0];if(dt>1){gaps++;maxgap=Math.max(maxgap,dt);}if(dt<0)reverse++;if(dt===0)zero++;}});
+ let usable=rows.filter(a=>counts.get(a[0])===1).sort((a,b)=>a[0]-b[0]);let duplicates=rows.length-counts.size,excluded=rows.length-usable.length;
+ if(!usable.length)throw Error('無唯一時間樣本');
+ let min=usable[0][0],max=usable.at(-1)[0];
+ return {meta,rows:usable,audit:{n:rows.length,gaps,reverse,zero,maxgap,duplicates,excluded,min,max,coverage:100*usable.length/(max-min+1),rms:meta.softwareSettings?.rms?.filters?.find(f=>f.type==='RMS')?.params?.windowSize?.value,offset:meta.softwareSettings?.rms?.filters?.find(f=>f.type==='Offset')?.params?.offset?.value}};
+}
+function lower(rows,t){let l=0,h=rows.length;while(l<h){let m=(l+h)>>1;if(rows[m][0]<t)l=m+1;else h=m;}return l;}
+function interval(e,a,b){
+ if(!Number.isFinite(a)||!Number.isFinite(b)||b<=a)return {n:0,expected:0,coverage:0,ch1:null,ch2:null};
+ let l=lower(e.rows,a),h=lower(e.rows,b),n=h-l,expected=Math.max(0,Math.ceil(b)-Math.ceil(a)),s1=0,s2=0;
+ for(let i=l;i<h;i++){s1+=e.rows[i][3];s2+=e.rows[i][4];}
+ return {n,expected,coverage:expected?100*n/expected:0,ch1:n?s1/n:null,ch2:n?s2/n:null};
+}
+function identity(o){
+ const keys=['run_id','condition_key','subject','height','tilt','trial','attempt','view','hand'];need(o,keys);if(!o.rows.length)throw Error('空白 YOLO 檔案');
+ let id=Object.fromEntries(keys.map(k=>[k,o.rows[0][k]]));for(let k of keys){if(!id[k]||o.rows.some(r=>r[k]!==id[k]))throw Error('YOLO 檔案含不同或缺失的 '+k);}return id;
+}
+function merge(e,frames,summary,opts){
+ let f=csv(frames),s=csv(summary),id=identity(f),si=identity(s);
+ for(let k in id)if(id[k]!==si[k])throw Error('frames 與 summary 的 '+k+' 不一致');
+ need(f,['epoch_ms','angle_deg','quality','segment_cycle']);need(s,['cycle','start_epoch_ms','end_epoch_ms','complete','review_required']);
+ let match=opts.name?.match(/(P[1-6])[_-]C([1-6])(?:[_\-.]|$)/i);
+ if(match){let c=2*(Number(id.height.slice(1))-1)+(Number(id.tilt)===30?2:1);if(match[1].toUpperCase()!==id.subject||Number(match[2])!==c)throw Error('EMG 檔名與 YOLO 受測者或高度/傾角不符');}
+ let offset=opts.offset,scale=opts.scale??1,anchor=opts.anchor??0;
+ if(!Number.isFinite(offset)||!Number.isFinite(scale)||scale<=0||!Number.isFinite(anchor))throw Error('同步參數無效');
+ let map=t=>anchor+(t-anchor)*scale+offset;
+ let times=f.rows.map(r=>num(r.epoch_ms));if(times.some(t=>t===null||t<1e12||t>1e13))throw Error('YOLO 時間不是 Unix 毫秒');
+ if(times.some((t,i)=>i>0&&t<times[i-1]))throw Error('YOLO 影格時間倒退，需先複核');
+ if(map(times.at(-1))<e.audit.min||map(times[0])>e.audit.max)throw Error('兩份資料沒有時間交集，請檢查錄製日期或同步偏移');
+ let sync=opts.confirmed?'operator_confirmed':'unverified';
+ let cycleRows=s.rows.map(r=>{
+   let a=num(r.start_epoch_ms),b=num(r.end_epoch_ms),complete=String(r.complete).toLowerCase()==='true';
+   let v=complete&&a!==null&&b!==null&&b>a?interval(e,map(a),map(b)):interval(e,0,0);
+   let usable=complete&&v.coverage>=95&&String(r.review_required).toLowerCase()==='false'&&opts.confirmed;
+   return {...r,emg_start_ms:a===null?null:Math.round(map(a)),emg_end_ms:b===null?null:Math.round(map(b)),emg_samples:v.n,emg_expected:v.expected,emg_coverage_pct:v.coverage,ch1_processed_mean:v.ch1,ch2_processed_mean:v.ch2,sync_status:sync,review_required_combined:!usable};
+ });
+ let frameRows=f.rows.map((r,i)=>{
+   let t=map(times[i]),v=interval(e,t-16.5,t+16.5);
+   return {...r,emg_aligned_epoch_ms:Math.round(t),emg_window_ms:33,emg_samples:v.n,emg_coverage_pct:v.coverage,ch1_processed_mean:v.coverage>=95?v.ch1:null,ch2_processed_mean:v.coverage>=95?v.ch2:null,sync_status:sync};
+ });
+ return {id,cycleRows,frameRows};
+}
+function write(rows){if(!rows.length)return '';let h=Object.keys(rows[0]);let q=x=>x==null?'':/[,"\n\r]/.test(String(x))?'"'+String(x).replace(/"/g,'""')+'"':String(x);return h.map(q).join(',')+'\n'+rows.map(r=>h.map(k=>q(r[k])).join(',')).join('\n');}
+g.HFMerge={csv,emg,interval,merge,write};
+})(typeof globalThis!=='undefined'?globalThis:this);
+</script><script>
+const $=id=>document.getElementById(id);let latest=null;
+function clear(){latest=null;for(let id of ['saveS','saveF','saveM'])$(id).disabled=true;$('result').textContent='尚未比對。'}
+for(let id of ['emg','frames','summary','same','mode','offset','y1','e1','y2','e2','confirmed','ch'])$(id).addEventListener('change',clear);
+$('mode').onchange=()=>{$('offbox').hidden=$('mode').value!=='offset';$('anchorbox').hidden=$('mode').value!=='anchors';$('confirmed').checked=false;};
+async function txt(id){let f=$(id).files[0];if(!f)throw Error('請選擇 '+id+' 檔案');return f.text();}
+function display(e){let a=e.audit;let local=t=>new Date(t).toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})+' .'+String(t%1000).padStart(3,'0');$('audit').textContent=`樣本 ${a.n} 筆｜開始 ${local(a.min)}｜結束 ${local(a.max)}｜RMS ${a.rms} ms｜Offset ${a.offset} µV｜正向跳號 ${a.gaps} 次（最大 ${a.maxgap} ms）｜倒退 ${a.reverse} 次｜相鄰重複 ${a.zero} 次｜排除重複時間樣本 ${a.excluded} 筆｜唯一樣本覆蓋率 ${a.coverage.toFixed(2)}%`;}
+$('inspect').onclick=async()=>{try{display(HFMerge.emg(await txt('emg')));}catch(e){$('audit').textContent=e.message;}};
+function readNum(id){let v=$(id).value;if(v.trim()===''||!Number.isFinite(+v))throw Error('請輸入有效時間參數');return +v;}
+$('run').onclick=async()=>{clear();$('status').textContent='';try{if(!$('same').checked)throw Error('請先確認檔案屬於同一試次');let e=HFMerge.emg(await txt('emg'));display(e);let mode=$('mode').value,offset=0,scale=1,anchor=0;if(mode==='offset')offset=readNum('offset');if(mode==='anchors'){let y1=readNum('y1'),y2=readNum('y2'),e1=readNum('e1'),e2=readNum('e2');if([y1,y2,e1,e2].some(x=>x<1e12||x>1e13)||y2<=y1||e2<=e1)throw Error('錨點必須為依序遞增的 Unix 毫秒時間');anchor=y1;offset=e1-y1;scale=(e2-e1)/(y2-y1);}
+let opts={name:$('emg').files[0].name,offset,scale,anchor,confirmed:$('confirmed').checked};let m=HFMerge.merge(e,await txt('frames'),await txt('summary'),opts);let id=m.id;let prefix=[id.subject,id.height,id.tilt,'R'+String(id.trial).padStart(2,'0'),'A'+String(id.attempt).padStart(2,'0'),id.view==='side'?'S':'F'].join('_');latest={m,prefix,meta:{mode,offset,scale,anchor,operator_confirmed:opts.confirmed,emg_file:opts.name,frames_file:$('frames').files[0].name,summary_file:$('summary').files[0].name,channel_mapping:$('ch').value,emg_audit:e.audit,emg_metadata:e.meta,yolo_identity:id,window_ms:33,coverage_threshold_pct:95,duplicate_policy:'exclude all samples at repeated timestamps',created_utc:new Date().toISOString()}};
+$('status').textContent=`完成：${prefix}；${opts.confirmed?'操作者已確認同步，仍須查看品質旗標':'未驗證同步，僅供預覽'}。`;
+let div=$('result');div.textContent='';let tbl=document.createElement('table'),heads=['取放','EMG樣本','覆蓋率','CH1 平均','CH2 平均','需複核'];let tr=tbl.insertRow();heads.forEach(h=>{let th=document.createElement('th');th.textContent=h;tr.append(th);});
+for(let r of m.cycleRows){let tr=tbl.insertRow();let vals=[r.cycle,r.emg_samples,r.emg_coverage_pct.toFixed(1)+'%',r.ch1_processed_mean?.toFixed(2)??'NA',r.ch2_processed_mean?.toFixed(2)??'NA',r.review_required_combined?'是':'否'];vals.forEach(v=>tr.insertCell().textContent=v);}
+let sc=document.createElement('div');sc.className='scroll';sc.append(tbl);div.append(sc);for(let i of ['saveS','saveF','saveM'])$(i).disabled=false;
+}catch(e){$('status').textContent=e.message;clear();}};
+function download(name,data,type){let url=URL.createObjectURL(new Blob([data],{type}));let a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+$('saveS').onclick=()=>download(latest.prefix+'_summary_emg.csv',HFMerge.write(latest.m.cycleRows),'text/csv;charset=utf-8');
+$('saveF').onclick=()=>download(latest.prefix+'_frames_emg.csv',HFMerge.write(latest.m.frameRows),'text/csv;charset=utf-8');
+$('saveM').onclick=()=>download(latest.prefix+'_sync.json',JSON.stringify(latest.meta,null,2),'application/json');
+</script></html>
